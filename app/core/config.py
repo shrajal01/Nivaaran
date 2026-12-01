@@ -4,8 +4,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
+
 class Settings(BaseSettings):
-    app_name: str = "Enterprise IT Support Agentic RAG Copilot"
+    app_name: str = "Nivaaran — Enterprise IT Support Copilot"
     app_env: str = "development"
     groq_api_key: str = ""
     tavily_api_key: str = ""
@@ -22,8 +23,6 @@ class Settings(BaseSettings):
     sample_kb_dir: str = str(BASE_DIR / "data" / "sample_kb")
 
     model_config = SettingsConfigDict(env_file=str(BASE_DIR / ".env"), extra="ignore")
-
-
 
 
 @lru_cache
