@@ -1,539 +1,167 @@
-# Enterprise IT Support Agentic RAG Copilot
+# Nivaaran — Enterprise IT Support Agentic RAG Copilot
 
-An end-to-end **Forward Deployed Engineer (FDE) project** that turns a notebook-style Agentic RAG workflow into a deployable internal product using **LangGraph, FastAPI, Pinecone, Groq, Tavily, HTML, CSS, and JavaScript**.
-
----
-
-## 1. Business Problem
-
-### Customer
-**NovaRetail**, a fictional 3,000-employee retail company.
-
-### Problem
-The internal IT team maintains many documents: VPN instructions, password rules, MFA policy, software installation rules, laptop troubleshooting guides, and service-desk runbooks.
-
-Employees still create repetitive support tickets because:
-
-- They do not know where the correct document is.
-- Traditional keyword search returns too many results.
-- A normal chatbot may hallucinate an answer.
-- Internal documents can be incomplete or outdated.
-- Some questions require current vendor information from the public web.
-
-### Example
-An employee asks:
-
-> **“How do I connect to the company VPN from home?”**
-
-The answer exists in the private company KB, so the system should **not search the public internet**.
-
-Another employee asks:
-
-> **“What is the latest Microsoft Teams outage guidance?”**
-
-The internal KB may not contain current outage information. The system should recognize weak private evidence, use an external search, grade that evidence, and answer with an external-source warning.
-
-### Business Goal
-Build a secure IT Support Copilot that:
-
-1. Searches trusted private knowledge first.
-2. Checks whether retrieved evidence is good enough.
-3. Uses web search only when private knowledge is insufficient.
-4. Rewrites weak queries and retries.
-5. Generates grounded answers.
-6. Shows the decision path for transparency and debugging.
-7. Lets authorized staff add new company documents.
+**Nivaaran** is a production-oriented **Enterprise IT Support Agentic RAG Copilot** built using **LangGraph, FastAPI, Groq, Pinecone, Tavily, and SQLite**. Designed as an end-to-end Forward Deployed Engineering (FDE) solution, it resolves internal IT issues using trusted company documentation first, falls back to verified external web search when evidence is weak, maintains multi-turn conversational context, and automatically escalates unresolved incidents into structured IT Service Desk tickets (`NIV-XXXXXX`) with P1–P4 SLA triage.
 
 ---
 
-## 2. Why This Is an FDE Project
+## Key Capabilities
 
-A Forward Deployed Engineer does more than create an LLM notebook. The FDE must turn the customer's problem into a usable product.
+- **Multi-Turn Conversational Memory:** Rewrites follow-up questions (e.g., *"What if it fails to connect?"*) into standalone technical queries using recent chat history before retrieval.
+- **Intelligent Intent Routing:** Classifies incoming requests into **Private Knowledge Base (`KB`)**, **Direct Ticket Creation (`TICKET`)**, or **Conversational (`DIRECT`)** paths without wasting retrieval calls on greetings.
+- **Self-Corrective Agentic RAG Loop:** Retrieves internal runbooks from Pinecone, grades evidence quality via LLM-as-a-Judge, falls back to Tavily web search when internal evidence is weak, and rewrites queries on low-confidence results.
+- **Automated IT Ticket Escalation:** Automatically generates structured Service Desk tickets (`NIV-XXXXXX`) with normalized categories (`Network/VPN`, `Access/Identity`, `Hardware`, `Software`, `Security`, `General IT`) and priority levels (`P1`–`P4`) when evidence is insufficient or escalation is requested.
+- **Real-Time Streaming & Live Agent Trace:** Streams tokens over Server-Sent Events (SSE) alongside a live LangGraph execution trace panel and source citations.
+- **Audit Trail & Ticket Dashboard:** Persists every query decision path and generated support ticket in SQLite, viewable directly inside the UI's **Audit Logs & Tickets** modal.
+- **Admin Document Ingestion:** Supports live upload, chunking, embedding, and indexing of `.pdf`, `.txt`, `.md`, and `.docx` company policies protected by an Admin API key.
+
+---
+
+## Architecture & LangGraph Workflow
 
 ```text
-Customer Problem
-      ↓
-Discovery & Requirements
-      ↓
-Solution Architecture
-      ↓
-Data / Knowledge Integration
-      ↓
-Agentic RAG Development
-      ↓
-API Development
-      ↓
-User Interface
-      ↓
-Security + Audit + Testing
-      ↓
-Deployment
-      ↓
-Observe + Improve
-```
-
-This repository demonstrates each layer.
-
----
-
-## 3. Simple Architecture
-
-```text
-                   ┌─────────────────────┐
-                   │   Employee / User   │
-                   └──────────┬──────────┘
-                              │
-                              ▼
-                   ┌─────────────────────┐
-                   │ HTML/CSS/JavaScript │
-                   │      Web UI         │
-                   └──────────┬──────────┘
-                              │ POST /api/chat
-                              ▼
-                   ┌─────────────────────┐
-                   │       FastAPI       │
-                   └──────────┬──────────┘
-                              │
-                              ▼
-                   ┌─────────────────────┐
-                   │     LangGraph       │
-                   │ Agentic RAG Control │
-                   └──────────┬──────────┘
-                              │
-               ┌──────────────┴──────────────┐
-               │                             │
-               ▼                             ▼
-       ┌───────────────┐              ┌──────────────┐
-       │ Private KB    │              │ Tavily Web   │
-       │ Pinecone      │              │ Search       │
-       └───────┬───────┘              └──────┬───────┘
-               │                             │
-               └──────────────┬──────────────┘
-                              ▼
-                     ┌────────────────┐
-                     │ Groq LLM       │
-                     │ Grounded Answer│
-                     └────────────────┘
+User Message + Chat History
+            │
+            ▼
+  [1] Contextualize Query (Multi-turn standalone rewrite)
+            │
+            ▼
+  [2] Route Question
+      ├── Greeting / Chat ──────────────► Direct Response
+      ├── Explicit Ticket Request ──────► [6] Create Support Ticket (NIV-XXXXXX)
+      └── IT Support Query
+                  │
+                  ▼
+      [3] Retrieve Private KB (Pinecone)
+                  │
+                  ▼
+      [4] Grade KB Evidence
+            ├── GOOD ───────────────────► Generate Grounded KB Answer
+            └── WEAK
+                  │
+                  ▼
+      [5] Tavily Web Search Fallback
+                  │
+                  ▼
+          Grade Web Evidence
+            ├── GOOD ───────────────────► Generate Web Answer (with IT validation note)
+            ├── WEAK (retry < max) ─────► Rewrite Query ──► Retry KB Retrieval
+            └── WEAK (max retries) ─────► [6] Auto-Escalate IT Ticket (P1–P4)
 ```
 
 ---
 
-## 4. Agentic RAG Workflow
+## Tech Stack
 
-This follows the same core implementation pattern as the reference notebook.
-
-```text
-Question
-   ↓
-[1] Route Question
-   ├── Greeting / simple chat ─────────────→ Direct Answer
-   │
-   └── IT support question
-                ↓
-[2] Retrieve from Private Pinecone KB
-                ↓
-[3] Grade Private Evidence
-       ┌────────┴────────┐
-       │                 │
-     GOOD               WEAK
-       │                 │
-       ▼                 ▼
-Generate from KB    [4] Tavily Web Search
-                         ↓
-                  [5] Grade Web Evidence
-                    ┌────┴─────┐
-                    │          │
-                  GOOD        WEAK
-                    │          │
-                    ▼          ▼
-              Generate Web  [6] Rewrite Query
-                               ↓
-                         Retry Private KB
-                               ↓
-                        Max retry reached?
-                               ↓
-                    Insufficient Evidence
-```
-
-### Why Agentic?
-
-Normal RAG does approximately this:
-
-```text
-Question → Retrieve → Generate
-```
-
-This project makes decisions:
-
-```text
-Question
- → Route
- → Retrieve
- → Evaluate evidence
- → Choose KB or Web
- → Rewrite if needed
- → Retry
- → Generate grounded answer
-```
-
-The system therefore controls **what to do next** based on its current state.
-
----
-
-## 5. Main Technology Stack
-
-| Layer | Technology | Purpose |
+| Layer | Technology | Role |
 |---|---|---|
-| Agent workflow | LangGraph | Stateful routing and conditional decisions |
-| LLM | Groq | Routing, grading, rewriting, answer generation |
-| Embeddings | HuggingFace `all-MiniLM-L6-v2` | Local 384-dimensional embeddings |
-| Vector DB | Pinecone | Private enterprise knowledge base |
-| External search | Tavily | Fallback when company KB is insufficient |
-| API | FastAPI | Backend and REST endpoints |
-| Frontend | HTML/CSS/JavaScript | Employee-facing interface |
-| Audit | SQLite | Basic decision-path logging |
-| Packaging | Docker | Reproducible deployment |
+| **Orchestration** | LangGraph | Stateful cyclic workflow, conditional routing, and retry control |
+| **LLM Inference** | Groq (`openai/gpt-oss-20b`) | Query contextualization, routing, evidence grading, ticket drafting, and generation |
+| **Embeddings** | HuggingFace `all-MiniLM-L6-v2` | Local 384-dimensional dense embeddings |
+| **Vector Store** | Pinecone (Serverless) | Enterprise private knowledge base storage and similarity search |
+| **Web Search** | Tavily API | Real-time vendor and outage fallback search |
+| **Backend API** | FastAPI + Uvicorn | REST & SSE streaming endpoints |
+| **Persistence** | SQLite | Query audit logs (`query_audit`) and IT tickets (`support_tickets`) |
+| **Frontend** | HTML5, CSS3, Vanilla JS, `marked.js`, `DOMPurify` | Responsive 3-pane copilot UI with sanitized Markdown rendering |
 
 ---
 
-## 6. Project Structure
+## Project Structure
 
 ```text
-FDE_Agentic_RAG_IT_Copilot/
-│
+Nivaaran/
 ├── app/
 │   ├── api/
-│   │   └── routes.py              # Chat, health and ingestion APIs
-│   │
+│   │   └── routes.py              # /chat, /chat/stream, /ingest, /audit, /tickets, /health
 │   ├── core/
-│   │   ├── config.py              # Environment configuration
-│   │   └── logging.py             # Logging configuration
-│   │
+│   │   ├── config.py              # Centralized Pydantic environment settings
+│   │   └── logging.py             # Application logging setup
 │   ├── rag/
-│   │   ├── state.py               # LangGraph state + structured decisions
-│   │   ├── vectorstore.py         # Pinecone + embeddings
-│   │   └── workflow.py            # Complete Agentic RAG graph
-│   │
+│   │   ├── state.py               # LangGraph state & validated Pydantic schemas (TicketDraft)
+│   │   ├── vectorstore.py         # Pinecone index management & MiniLM retriever
+│   │   └── workflow.py            # Complete multi-turn Agentic RAG & ticketing graph
 │   ├── services/
-│   │   ├── audit.py               # SQLite query audit
-│   │   └── ingestion.py           # PDF/TXT/MD/DOCX loading + chunking
-│   │
-│   └── main.py                    # FastAPI application
-│
+│   │   ├── audit.py               # SQLite audit trail & support ticket persistence
+│   │   └── ingestion.py           # PDF/TXT/MD/DOCX document loaders & text splitter
+│   └── main.py                    # FastAPI app entrypoint & static/template mounting
 ├── data/
 │   └── sample_kb/
-│       ├── company_it_handbook.md
-│       └── service_desk_runbook.md
-│
+│       ├── company_it_handbook.md # VPN, Password, MFA, Software & Lost Laptop policies
+│       └── service_desk_runbook.md# Troubleshooting runbook & P1–P4 SLA definitions
 ├── static/
-│   ├── css/style.css
-│   └── js/app.js
-│
+│   ├── css/style.css              # Dark enterprise UI, Markdown tables & modal styling
+│   └── js/app.js                  # SSE client, multi-turn history, Markdown & Audit modals
 ├── templates/
-│   └── index.html
-│
-├── tests/
-│   └── test_ingestion.py
-│
-├── uploads/
-├── .env.example
-├── Dockerfile
-├── ingest_sample_kb.py
-├── requirements.txt
-├── run.py
-└── README.md
+│   └── index.html                 # Main 3-column Nivaaran Copilot interface
+├── ingest_sample_kb.py            # CLI script to seed sample IT policies into Pinecone
+├── requirements.txt               # Python dependencies
+└── run.py                         # Uvicorn development server launcher
 ```
 
 ---
 
-## 7. Setup
+## Quickstart Setup
 
-### Step 1 — Create virtual environment
-
+### 1. Clone & Create Virtual Environment
 ```bash
+git clone [https://github.com/shrajal01/Nivaaran.git](https://github.com/shrajal01/Nivaaran.git)
+cd Nivaaran
 python -m venv venv
 ```
 
-Windows:
+Activate the environment:
+- **Windows:** `venv\Scripts\activate`
+- **macOS/Linux:** `source venv/bin/activate`
 
-```bash
-venv\Scripts\activate
-```
-
-macOS/Linux:
-
-```bash
-source venv/bin/activate
-```
-
-### Step 2 — Install dependencies
-
+### 2. Install Dependencies
 ```bash
 pip install -r requirements.txt
 ```
 
-### Step 3 — Configure environment
-
-Create a `.env` file in the project root directory with the following variables:
+### 3. Configure `.env`
+Create a `.env` file in the root directory:
 
 ```env
-# LLM API Keys
-GROQ_API_KEY=your_groq_api_key_here
+GROQ_API_KEY=your_groq_api_key
+TAVILY_API_KEY=your_tavily_api_key
+PINECONE_API_KEY=your_pinecone_api_key
 
-# External Search
-TAVILY_API_KEY=your_tavily_api_key_here
-
-# Vector Database (Pinecone)
-PINECONE_API_KEY=your_pinecone_api_key_here
 PINECONE_INDEX_NAME=fde-it-support-rag-minilm-384
 PINECONE_NAMESPACE=company-it-kb
-
-# LLM Models
 GROQ_MODEL=openai/gpt-oss-20b
 EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
-
-# Security
 ADMIN_API_KEY=change-me-in-production
-
-# Application Settings
 APP_ENV=development
 ```
 
-#### Environment Variable Reference
-
-| Variable | Description | Example | Required |
-|---|---|---|---|
-| `GROQ_API_KEY` | API key for Groq LLM (routing, grading, generation) | `gsk_...` | ✅ Yes |
-| `TAVILY_API_KEY` | API key for Tavily web search | `tvly-...` | ✅ Yes |
-| `PINECONE_API_KEY` | API key for Pinecone vector database | `pckey-...` | ✅ Yes |
-| `PINECONE_INDEX_NAME` | Pinecone index with 384-dimensional MiniLM vectors | `fde-it-support-rag-minilm-384` | ⚠️ Optional (default: `fde-it-support-rag-minilm-384`) |
-| `PINECONE_NAMESPACE` | Pinecone namespace for document isolation | `company-it-kb` | ⚠️ Optional (default: `company-it-kb`) |
-| `GROQ_MODEL` | Groq model identifier | `openai/gpt-oss-20b` | ⚠️ Optional (default: `openai/gpt-oss-20b`) |
-| `EMBEDDING_MODEL` | Local Hugging Face embedding model (384 dimensions) | `sentence-transformers/all-MiniLM-L6-v2` | ⚠️ Optional (default: `sentence-transformers/all-MiniLM-L6-v2`) |
-| `ADMIN_API_KEY` | Secret key for admin endpoints (document ingestion) | `your-secure-key` | ⚠️ Optional (default: `change-me`) |
-| `APP_ENV` | Application environment | `development` or `production` | ⚠️ Optional (default: `development`) |
-
-**⚠️ Important Security Notes:**
-
-- Never commit `.env` to version control. Add it to `.gitignore`.
-- Change `ADMIN_API_KEY` to a secure random value in production.
-- Use environment variables instead of hardcoding secrets.
-- Restrict API key access to only the services that need them.
-- The MiniLM index is separate from the previous OpenAI-embedding index; existing Pinecone vectors are left untouched.
-
-### Step 4 — Load sample company knowledge
-
+### 4. Index Sample Enterprise Knowledge Base
 ```bash
 python ingest_sample_kb.py
 ```
 
-This demonstrates the RAG ingestion pipeline:
-
-```text
-Company Documents
-   ↓
-Load Documents
-   ↓
-Chunk Text
-   ↓
-HuggingFace Embeddings
-   ↓
-Pinecone Vector Database
-```
-
-### Step 5 — Run the application
-
+### 5. Run Nivaaran
 ```bash
 python run.py
 ```
-
-Open:
-
-```text
-http://127.0.0.1:8000
-```
-
-FastAPI API docs:
-
-```text
-http://127.0.0.1:8000/docs
-```
+Open **`http://127.0.0.1:8080`** in your browser (API docs available at `http://127.0.0.1:8080/docs`).
 
 ---
 
-## 8. Classroom Demo Scenarios
+## API Endpoints
 
-### Demo A — Private KB Success
-
-Ask:
-
-> **How do I connect to the company VPN from home?**
-
-Expected path:
-
-```text
-Router → KB
-Private KB Retrieval
-KB Grade → GOOD
-Generate from Private KB
-```
-
-Teaching point:
-
-> Trusted internal company knowledge is preferred. No public web call is necessary.
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/health` | Service health check |
+| `POST` | `/api/chat` | Synchronous multi-turn chat response with trace, citations & ticket metadata |
+| `POST` | `/api/chat/stream` | Server-Sent Events (SSE) stream emitting live trace steps and response tokens |
+| `POST` | `/api/ingest` | Upload & index new KB documents (requires `X-Admin-Key` header) |
+| `GET` | `/api/tickets` | Fetch recent auto-generated and manual IT support tickets |
+| `GET` | `/api/audit` | Fetch query routing and execution audit logs |
 
 ---
 
-### Demo B — Company Policy Question
+## Demo Scenarios
 
-Ask:
-
-> **Can IT support ask me to share my MFA code?**
-
-The internal handbook says employees must never share passwords or MFA codes with support personnel.
-
-Expected path:
-
-```text
-Router → KB
-Private KB Retrieval
-KB Grade → GOOD
-Private KB Answer
-```
-
-Teaching point:
-
-> RAG allows the model to answer using company-specific information it was never trained on.
-
----
-
-### Demo C — External / Current Information
-
-Ask:
-
-> **What is the latest Microsoft Teams outage guidance?**
-
-Expected path when internal documents do not answer it:
-
-```text
-Router → KB
-Private KB Retrieval
-KB Grade → WEAK
-Tavily Search
-Web Grade → GOOD
-Web Answer
-```
-
-Teaching point:
-
-> Agentic RAG can choose another information source rather than blindly answering from irrelevant vectors.
-
----
-
-### Demo D — Query Rewrite
-
-Ask a deliberately vague question such as:
-
-> **My work communication app is acting strange after the new update. What should I do?**
-
-If both KB and first external retrieval are weak, the workflow can rewrite the query and retry.
-
-Teaching point:
-
-> Retrieval failure does not immediately mean failure. An agent can improve the search query and try again while using a retry guard to avoid loops.
-
----
-
-### Demo E — Direct Conversation
-
-Ask:
-
-> **Hello!**
-
-Expected path:
-
-```text
-Router → DIRECT
-Direct Answer
-```
-
-Teaching point:
-
-> Not every message should trigger expensive vector search or web search.
-
----
-
-## 9. Document Upload Demo
-
-The sidebar contains **Add Company Document**.
-
-Use the `ADMIN_API_KEY` from `.env`.
-
-Upload one of:
-
-- `.pdf`
-- `.txt`
-- `.md`
-- `.docx`
-
-The backend performs:
-
-```text
-Upload
-  ↓
-Validate Type
-  ↓
-Load Text
-  ↓
-Recursive Chunking
-  ↓
-Embeddings
-  ↓
-Pinecone Indexing
-  ↓
-Immediately Available for Retrieval
-```
-
-This is useful in an FDE demonstration because the customer does not want to edit Python every time a new policy is published.
-
----
-
-## 10. API Endpoints
-
-### `GET /api/health`
-
-Health check.
-
-### `POST /api/chat`
-
-Request:
-
-```json
-{
-  "question": "How do I reset my company password?"
-}
-```
-
-Response contains:
-
-```json
-{
-  "answer": "...",
-  "source_used": "private_kb",
-  "trace": [
-    "Router → KB",
-    "Private KB retrieval → 4 chunks",
-    "KB evidence grade → GOOD",
-    "Answer generation → PRIVATE KB"
-  ],
-  "citations": []
-}
-```
-
-### `POST /api/ingest`
-
-Protected by the `X-Admin-Key` request header.
-
-Uploads a document and adds its chunks to Pinecone.
-
----
+1. **Private KB Policy Lookup:** *"How do I connect to the company VPN?"* → Retrieves from Pinecone, grades evidence `GOOD`, and returns grounded steps with citations.
+2. **Multi-Turn Follow-Up:** *"What if it fails to connect?"* → Rewrites query using prior VPN context and returns compliance-safe troubleshooting steps.
+3. **External Vendor Fallback:** *"What is the latest Microsoft Teams outage guidance?"* → Detects weak internal KB evidence and falls back to Tavily web search.
+4. **Automated Ticket Escalation:** *"Raise a P2 ticket: Outlook is crashing for our finance team"* → Generates ticket `NIV-XXXXXX` (`P2`, `Software`) and stores it in SQLite.
